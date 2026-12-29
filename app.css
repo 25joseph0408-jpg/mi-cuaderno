@@ -196,3 +196,54 @@ textarea.meter{position:fixed;left:-3000px;top:0;width:830px;height:1240px;paddi
  h1{font-size:28px}
  .shelves{grid-template-columns:repeat(2,1fr)}
 }
+
+/* PDF y recortes */
+.work{flex:1;min-height:0;display:flex}
+.nb{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.pdfpane{width:var(--split,50%);flex:none;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
+.pdfpane .bar{flex-wrap:wrap;overflow:visible}
+.pdfpane .bar select{flex:1;min-width:90px;max-width:260px}
+.pdfpane .bar input.pagein{width:62px;min-height:36px;padding:4px 6px;text-align:center}
+.pdfpane .bar input[type=search]{flex:1;width:70px;min-width:70px;max-width:220px;min-height:36px;padding:4px 9px}
+.pdfpane .bar .ib{min-width:32px}
+.pdfpane .btn[aria-pressed=true]{box-shadow:0 0 0 3px var(--mark)}
+.pdfbody{flex:1;min-height:0;overflow:auto;padding:12px;overscroll-behavior:contain;scrollbar-gutter:stable;touch-action:pan-x pan-y}
+.pdfpage{position:relative;margin:0 auto;transform-origin:50% 0}
+.pdfpage>canvas{display:block;width:100%;height:100%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25),0 8px 22px rgba(0,0,0,.14)}
+.croplayer{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.cropping .croplayer{pointer-events:auto;touch-action:none;cursor:crosshair;outline:3px solid var(--blue)}
+.croplayer .sel{position:absolute;border:2px dashed #2747c7;background:rgba(39,71,199,.14)}
+.pdfpage .found{position:absolute;background:var(--mark);opacity:.55;mix-blend-mode:multiply;pointer-events:none}
+.pdfpage .flash{position:absolute;border:3px solid #c93a52;border-radius:4px;pointer-events:none}
+.split{width:12px;flex:none;cursor:col-resize;touch-action:none;background:var(--surface);border-inline:1px solid var(--line);display:grid;place-items:center}
+.split::after{content:"";width:3px;height:42px;border-radius:2px;background:var(--soft);opacity:.6}
+.onlynarrow{display:none}
+@media (max-width:800px){
+ .pdfpane{width:100%;flex:1}
+ .split{display:none}
+ .onlynarrow{display:inline-flex}
+ .bar.main .title{display:none}
+ .pdfpane .bar{gap:2px;padding:5px 6px}
+ .pdfpane .bar .sep{display:none}
+ .pdfpane .bar .btn{padding:6px 9px}
+ .pdfpane .bar .ib{min-width:28px}
+ .pdfpane .bar input.pagein{width:48px}
+ .work[data-side=pdf] .nb{display:none}
+ .work[data-side=nb] .pdfpane{display:none}
+}
+
+/* botones de las imágenes: mismo tamaño en pantalla a cualquier zoom */
+.pim button{width:calc(34px / var(--s,1));height:calc(34px / var(--s,1))}
+.pim button svg.i{width:calc(18px / var(--s,1));height:calc(18px / var(--s,1))}
+.pim .del{right:0;top:0;transform:translate(50%,-50%)}
+.pim .size{right:0;bottom:0;transform:translate(50%,50%);cursor:nwse-resize}
+.pim .dup{left:0;bottom:0;transform:translate(-50%,50%)}
+.pim .src{left:0;top:0;transform:translate(-50%,-50%);pointer-events:auto;z-index:5;opacity:.85}
+.draw:not(.move-img) .pim button:not(.src){display:none}
+
+/* biblioteca de PDF */
+.pdflib{margin-top:40px;display:grid;gap:12px}
+.pdflib h3{font:600 15px var(--serif);margin-bottom:4px}
+.pdflib .item{align-items:center}
+.pdfrow{display:flex;align-items:center;gap:10px;text-align:left;padding:4px 0}
+.pdfrow span{flex:1;min-width:0;overflow-wrap:anywhere}

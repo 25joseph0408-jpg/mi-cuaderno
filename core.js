@@ -45,6 +45,7 @@ const ICONS = {
   linea: 'M5 19L19 5', rect: 'M4 6h16v12H4z', elipse: 'M12 5c5 0 8 3 8 7s-3 7-8 7-8-3-8-7 3-7 8-7z', flecha: 'M5 19L19 5M10 5h9v9',
   imagen: 'M4 5h16v14H4zM4 17l5-5 4 4 2-2 5 5M15 9h.01', dedo: 'M9 11V5a2 2 0 014 0v6l5 1a2 2 0 012 2l-1 7H10l-5-6a2 2 0 013-2l1 1',
   paginas: 'M5 4h6v7H5zM14 4h5v7h-5zM5 14h6v6H5zM14 14h5v6h-5z', bajar: 'M12 4v11M7 11l5 5 5-5M5 20h14', reloj: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2',
+  pdf: 'M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7', recortar: 'M7 3v14h14M3 7h14v14', copia: 'M9 9h11v11H9zM5 15H4V4h11v1',
   teclado: 'M3 7h18v11H3zM7 11h.01M11 11h.01M15 11h.01M8 15h8', zoomin: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4M11 8v6M8 11h6', zoomout: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4M8 11h6'
 };
 function icon(n) {
@@ -315,6 +316,7 @@ App.search = () => {
     group('Recordatorios', Store.all('rem'), x => x.title, x => `${fmtDate(fromKey(x.date))} ${x.time}${x.done ? ', hecho' : ''}`, () => App.go('recordatorios'));
     group('Libros', Store.all('book'), x => x.name, x => x.kind === 'diario' ? 'Diario' : 'Cuaderno', x => Libros.open(x.id));
     group('Páginas escritas', Store.all('page').filter(p => Store.get('book', p.book)), x => x.text || '', x => `${Store.get('book', x.book).name}, ${fmtDate(new Date(x.created))}`, x => Libros.open(x.book, x.id));
+    group('PDF', Store.all('pdf'), x => x.name + (x.course ? ' · ' + x.course : ''), x => `PDF, ${x.pages} páginas`, x => Libros.withPdf(x));
     group('Álbumes', Store.all('album'), x => x.name, () => 'Álbum', x => App.go('albumes', x.id));
     group('Fotos', Store.all('photo'), x => `${x.name} ${x.note || ''} ${fmtDate(new Date(x.taken), { day: 'numeric', month: 'long', year: 'numeric' })}`, x => Store.get('album', x.album)?.name || '', x => { App.go('albumes', x.album); Albumes.view(x.id); });
     if (!total) out.append(h('p', { class: 'empty' }, 'Sin resultados. Prueba con otra palabra.'));
@@ -347,7 +349,7 @@ App.settings = () => {
     h('div', { class: 'row wrap' },
       btn('Descargar respaldo', () => saveFile(`mi-cuaderno-${dkey()}.json`, new Blob([JSON.stringify({ app: 'mi-cuaderno', version: 1, records: Store.dump() })], { type: 'application/json' })), '', 'bajar'),
       btn('Restaurar respaldo', () => file.click())),
-    h('p', { class: 'soft' }, 'El respaldo incluye textos, trazos, horario y recordatorios. Las fotos de los álbumes no van dentro del archivo: descárgalas desde cada foto.'),
+    h('p', { class: 'soft' }, 'El respaldo incluye textos, trazos, horario y recordatorios. Las fotos de los álbumes y los archivos PDF no van dentro del archivo: guarda tus originales.'),
     file));
 };
 function localGet(k) { try { return localStorage.getItem('mc-' + k); } catch (e) { return null; } }

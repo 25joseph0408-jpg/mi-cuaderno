@@ -137,15 +137,15 @@ App.views.libros = () => {
         h('div', { class: 'stand' }, h('button', { type: 'button', class: 'book ' + b.kind, style: `--c:${b.color};--t:${Math.min(20, 6 + n)}px;z-index:0`, 'aria-label': 'Abrir ' + b.name, onclick: () => Libros.open(b.id) },
           h('span', { class: 'label' }, b.name), b.kind === 'diario' && h('span', { class: 'band' }), h('span', { class: 'kind' }, b.kind === 'diario' ? 'Diario' : 'Cuaderno'))),
         h('div', { class: 'meta' }, `${n} ${n === 1 ? 'página' : 'páginas'}`, ib('editar', 'Editar ' + b.name, () => editBook(b))));
-    })) : h('div', { class: 'panel' }, h('p', {}, 'Tu estantería está vacía.'), h('p', { class: 'soft', style: 'margin:4px 0 12px' }, 'Crea un diario para escribir o un cuaderno para tomar apuntes a mano.'), btn('Crear el primer libro', () => editBook(), 'primary')));
+    })) : h('div', { class: 'panel' }, h('p', {}, 'Tu estantería está vacía.'), h('p', { class: 'soft', style: 'margin:4px 0 12px' }, 'Crea un diario para escribir o un cuaderno para tomar apuntes a mano.'), btn('Crear el primer libro', () => editBook(), 'primary')), Visor.library(p => Libros.withPdf(p)));
 };
 
 /* ---------- editor ---------- */
 const Libros = (() => {
-  const E = { book: null, idx: 0, mode: 'type', tool: 'pen', shape: 'line', color: INKS[0], hl: MARKS[0], size: 1, zoom: 1, two: false, penOnly: false };
+  const E = { book: null, idx: 0, mode: 'type', tool: 'pen', shape: 'line', color: INKS[0], hl: MARKS[0], size: 1, zoom: 1, two: false, penOnly: false, pdf: false, side: 'nb' };
   const SIZES = { pen: [2.4, 4, 7], pencil: [2, 3, 5], hl: [18, 30, 46], shape: [2.5, 4, 7], eraser: [12, 24, 48] };
   const undo = new Map(), redo = new Map(), dirtyPages = new Map();
-  let root, vp, spread, views = [], saveT = 0, scale = 1, sel = null, lastPen = false;
+  let root, work, nb, vp, spread, views = [], saveT = 0, scale = 1, sel = null, lastPen = false;
   const pointers = new Map();
   let gesture = null, drawing = null;
 
@@ -175,7 +175,7 @@ const Libros = (() => {
     return meter.scrollHeight > meter.clientHeight + 4;
   }
 
-  function open(bookId, pageId) {
+  function open(bookId, pageId, pdfId) {
     E.book = Store.get('book', bookId); if (!E.book) return;
     let list = pages(); if (!list.length) list = [newPage(E.book, 1)];
     const found = list.findIndex(p => p.id === pageId);
@@ -183,15 +183,67 @@ const Libros = (() => {
     E.mode = E.book.kind === 'diario' ? 'type' : 'draw';
     E.zoom = 1; E.two = E.mode === 'type' && innerWidth > 1100;
     root = $('#editor'); root.hidden = false; $('#app').inert = true;
+    E.pdf = false; E.side = 'nb'; Visor.reset(); root.replaceChildren(); work = null;
     build();
+    if (pdfId) showPdf(true, { pdf: pdfId });
   }
-  function close() { save(); views = []; root.hidden = true; root.replaceChildren(); $('#app').inert = false; E.book = null; App.render(true); }
+  function close() { save(); views = []; Visor.reset(); work = null; root.hidden = true; root.replaceChildren(); $('#app').inert = false; E.book = null; App.render(true); }
+
+  /* ---- PDF junto al cuaderno ---- */
+  const link = id => { const p = Store.get('pdf', id); if (p) Store.put('pdf', { ...p, book: E.book.id, used: Date.now() }); };
+  function setSide(side) { E.side = side; work.dataset.side = side; layout(); if (side === 'pdf') Visor.render(); }
+  function showPdf(on, target) {
+    E.pdf = on;
+    if (!on) { Visor.cancelCrop(); $('.pdfpane', work)?.remove(); $('.split', work)?.remove(); E.side = 'nb'; work.dataset.side = 'nb'; build(); return; }
+    if (!$('.pdfpane', work)) work.prepend(Visor.mount({ onCrop: addCrop, onClose: () => showPdf(false), onSwitch: () => setSide('nb') }), splitter());
+    E.side = work.dataset.side = 'pdf'; build(); Visor.render();
+    const last = Store.all('pdf').filter(p => p.book === E.book.id).sort((a, b) => b.used - a.used)[0];
+    if (target) { link(target.pdf); Visor.show(target.pdf, target.page, target.area); }
+    else if (!Visor.current && last) Visor.show(last.id);
+    else Visor.render();
+  }
+  function splitter() {
+    const el = h('div', { class: 'split', role: 'separator', tabindex: '0', 'aria-label': 'Ajustar el tamaño del PDF y del cuaderno', 'aria-orientation': 'vertical' });
+    let pct = +localGet('split') || 50;
+    const apply = v => { pct = clamp(v, 25, 75); work.style.setProperty('--split', pct + '%'); };
+    const done = () => { localSet('split', Math.round(pct)); layout(); Visor.render(); };
+    apply(pct);
+    el.onpointerdown = e => {
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      el.onpointermove = m => { const r = work.getBoundingClientRect(); apply((m.clientX - r.left) / r.width * 100); };
+      el.onpointerup = el.onpointercancel = () => { el.onpointermove = el.onpointerup = el.onpointercancel = null; done(); };
+    };
+    el.onkeydown = e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); apply(pct + (e.key === 'ArrowLeft' ? -3 : 3)); done(); } };
+    return el;
+  }
+  /* altura ocupada en la hoja, para no tapar lo ya escrito */
+  function usedHeight(v) {
+    const pg = v.pg;
+    let y = Math.max(0, ...pg.images.map(i => i.y + i.h));
+    if (pg.strokes.length) y = Math.max(y, bounds(pg.strokes)[3]);
+    if (pg.text?.trim()) { const c = v.bg.getContext('2d'); c.save(); c.font = '24px Newsreader, Georgia, serif'; y = Math.max(y, 87 + wrapText(c, pg.text.trimEnd(), 826).length * 40); c.restore(); }
+    return y;
+  }
+  function addCrop(crop) {
+    if (E.mode !== 'draw') { E.mode = 'draw'; E.two = false; build(); }
+    if (E.tool === 'move' || E.tool === 'lazo') { E.tool = 'pen'; sel = null; root.classList.remove('move-img'); }
+    link(crop.from.pdf);
+    setSide('nb'); refreshBar();
+    const v = active(), k = Math.min(1, 1100 / crop.h), w = crop.w * k, ht = crop.h * k;
+    const used = usedHeight(v), want = used ? used + 30 : 110, y = clamp(want, 40, Math.max(40, PH - ht - 40));
+    snapshot(v.pg);
+    v.pg.images = [...v.pg.images, { id: uid(), src: crop.src, x: (PW - w) / 2, y, w, h: ht, from: crop.from }];
+    touch(v.pg); placeImages(v);
+    vp.scrollTop = Math.max(0, y * scale - 40);
+    toast(y < want ? 'La hoja estaba llena: el recorte quedó encima. Muévelo o usa «Página nueva».' : 'Recorte añadido. Ya puedes escribir.', 3500);
+  }
 
   const toggle = (name, label, on, run) => ib(name, label, run, { 'aria-pressed': String(on) });
   function toolbar() {
-    const bar = h('div', { class: 'bar', role: 'toolbar', 'aria-label': 'Herramientas' });
+    const bar = h('div', { class: 'bar main', role: 'toolbar', 'aria-label': 'Herramientas' });
     const set = o => { Object.assign(E, o); sel = null; refreshBar(); views.forEach(paint); root.classList.toggle('move-img', E.tool === 'move'); };
     bar.append(ib('atras', 'Volver a la estantería', close), h('span', { class: 'title' }, E.book.name),
+      btn('PDF', () => { if (!E.pdf) showPdf(true); else if (E.side === 'nb' && innerWidth <= 800) setSide('pdf'); else showPdf(false); }, E.pdf ? 'primary' : '', 'pdf'),
       h('div', { class: 'seg' }, [['type', 'teclado', 'Teclado'], ['draw', 'pluma', 'Lápiz']].map(([m, ic, t]) =>
         h('button', { type: 'button', 'aria-pressed': String(E.mode === m), onclick: () => { E.mode = m; sel = null; if (m === 'draw') E.two = false; build(); } }, icon(ic), t))),
       h('span', { class: 'sep' }));
@@ -220,13 +272,13 @@ const Libros = (() => {
       ib('zoomout', 'Alejar', () => zoomBy(.8)), ib('zoomin', 'Acercar', () => zoomBy(1.25)), ib('bajar', 'Exportar', exportMenu));
     return bar;
   }
-  function refreshBar() { const old = $('.bar', root); if (!old) return; const x = old.scrollLeft; const n = toolbar(); old.replaceWith(n); n.scrollLeft = x; }
+  function refreshBar() { const old = $('.bar.main', root); if (!old) return; const x = old.scrollLeft; const n = toolbar(); old.replaceWith(n); n.scrollLeft = x; }
 
   function build() {
     save();
     const list = pages();
     E.idx = clamp(E.idx, 0, list.length - 1);
-    const two = E.two && innerWidth > 900;
+    const two = E.two && !E.pdf && innerWidth > 900;
     const first = two ? E.idx - (E.idx % 2) : E.idx;
     const shown = list.slice(first, first + (two ? 2 : 1));
     act = Math.max(0, shown.findIndex(p => p.id === list[E.idx].id));
@@ -242,27 +294,29 @@ const Libros = (() => {
       h('span', {}, `${shown.length > 1 ? `${first + 1}–${first + 2}` : first + 1} de ${list.length}`),
       ib('sig', 'Página siguiente', () => go(1), { disabled: atEnd }),
       btn('Página nueva', () => { const all = pages(); newPage(E.book, all[all.length - 1].order + 1); E.idx = all.length; build(); }, '', 'mas'),
-      innerWidth > 900 && btn(E.two ? 'Una página' : 'Doble página', () => { E.two = !E.two; build(); }));
-    root.replaceChildren(h('div', { class: 'bar' }), vp, pager);
+      innerWidth > 900 && !E.pdf && btn(E.two ? 'Una página' : 'Doble página', () => { E.two = !E.two; build(); }));
+    if (!work) { nb = h('div', { class: 'nb' }); work = h('div', { class: 'work', 'data-side': E.side }, nb); root.replaceChildren(h('div', { class: 'bar main' }), work); }
+    nb.replaceChildren(vp, pager);
     refreshBar(); bindInput(); layout();
     if (!two && vp.clientWidth < 700) vp.scrollTop = 0;
   }
 
   function layout() {
-    if (!views.length) return;
+    if (!views.length || !vp.clientWidth) return;
     const n = views.length, fitW = (vp.clientWidth - 28) / (PW * n), fitH = (vp.clientHeight - 36) / PH;
     if (narrow() !== root.classList.contains('flow')) return build();
     const fit = n > 1 ? Math.min(fitW, Math.max(fitH, .55)) : Math.min(fitW, E.mode === 'draw' ? 1 : .8);
     scale = Math.max(.2, fit * E.zoom);
     for (const v of views) {
       v.holder.style.width = PW * scale + 'px'; v.holder.style.height = PH * scale + 'px';
-      v.page.style.transform = `scale(${scale})`;
+      v.page.style.transform = `scale(${scale})`; v.page.style.setProperty('--s', scale);
       const dpr = Math.min(2.5, devicePixelRatio || 1), k = Math.min(3, scale * dpr);
       for (const cv of [v.bg, v.ink]) { cv.width = Math.round(PW * k); cv.height = Math.round(PH * k); cv.getContext('2d').setTransform(k, 0, 0, k, 0, 0); }
       paintPaper(v); paint(v);
     }
   }
-  addEventListener('resize', () => { if (E.book && views.length) layout(); });
+  let resizeT = 0;
+  addEventListener('resize', () => { if (E.book && views.length) { layout(); clearTimeout(resizeT); resizeT = setTimeout(() => { if (E.pdf) Visor.render(); }, 200); } });
   function zoomBy(f) { E.zoom = clamp(E.zoom * f, .5, 4); layout(); }
 
   function makePage(pg, num) {
@@ -456,29 +510,44 @@ const Libros = (() => {
 
   /* ---- imágenes dentro de la página ---- */
   function addImage() {
-    const inp = h('input', { type: 'file', accept: 'image/*', onchange: async () => {
-      const f = inp.files[0]; if (!f) return;
-      const url = URL.createObjectURL(f), img = await loadImg(url); URL.revokeObjectURL(url);
-      if (!img) return toast('No se pudo leer esa imagen.');
-      const k = Math.min(1, 900 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
-      cv.width = img.width * k; cv.height = img.height * k; cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-      const w = Math.min(600, cv.width), v = active();
-      snapshot(v.pg);
-      v.pg.images = [...v.pg.images, { id: uid(), src: cv.toDataURL('image/jpeg', .8), x: (PW - w) / 2, y: 240, w, h: w * cv.height / cv.width }];
-      touch(v.pg); placeImages(v);
-      if (E.mode === 'draw') { E.tool = 'move'; sel = null; root.classList.add('move-img'); refreshBar(); }
-      toast(E.mode === 'draw' ? 'Arrástrala para colocarla. Luego elige la pluma para escribir encima.' : 'Arrastra la imagen para moverla.', 4200);
-    } });
+    const inp = h('input', { type: 'file', accept: 'image/*', onchange: () => { if (inp.files[0]) addImageFile(inp.files[0]); } });
     inp.click();
   }
+  /* sirve para el botón, Ctrl+V y arrastrar un archivo */
+  async function addImageFile(file, v, at) {
+    const url = URL.createObjectURL(file), img = await loadImg(url); URL.revokeObjectURL(url);
+    if (!img || !E.book) return toast('No se pudo leer esa imagen.');
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(img, 0, 0, cv.width, cv.height);
+    let src = cv.toDataURL('image/png');
+    if (src.length > 700000) src = cv.toDataURL('image/jpeg', .9);
+    let w = Math.min(600, cv.width), ht = w * cv.height / cv.width;
+    if (ht > 1100) { w *= 1100 / ht; ht = 1100; }
+    if (E.pdf) setSide('nb');
+    v = v && views.includes(v) ? v : active();
+    snapshot(v.pg);
+    v.pg.images = [...v.pg.images, { id: uid(), src, x: at ? clamp(at[0] - w / 2, 0, PW - w) : (PW - w) / 2, y: at ? clamp(at[1] - ht / 2, 0, PH - ht) : clamp(usedHeight(v) + 30, 110, Math.max(110, PH - ht - 40)), w, h: ht }];
+    touch(v.pg); placeImages(v);
+    if (E.mode === 'draw') { E.tool = 'move'; sel = null; root.classList.add('move-img'); refreshBar(); }
+    toast(E.mode === 'draw' ? 'Arrástrala para colocarla. Luego elige la pluma para escribir encima.' : 'Arrastra la imagen para moverla.', 4200);
+  }
+  function goSource(from) {
+    if (!Store.get('pdf', from.pdf)) return toast('Ese PDF ya no está.');
+    showPdf(true, from);
+  }
   function placeImages(v) {
+    const change = list => { snapshot(v.pg); v.pg.images = list; touch(v.pg); placeImages(v); };
     v.imgs.replaceChildren(...v.pg.images.map(im => {
+      const corner = (cls, label, ic, run) => h('button', { type: 'button', class: cls, 'aria-label': label, title: label, onpointerdown: run && (e => e.stopPropagation()), onclick: run }, icon(ic));
       const el = h('div', { class: 'pim', style: `left:${im.x}px;top:${im.y}px;width:${im.w}px;height:${im.h}px` }, h('img', { src: im.src, alt: 'Imagen insertada', draggable: 'false' }),
-        h('button', { type: 'button', 'aria-label': 'Quitar imagen', style: 'right:-16px;top:-16px', onpointerdown: e => e.stopPropagation(), onclick: () => { snapshot(v.pg); v.pg.images = v.pg.images.filter(i => i.id !== im.id); touch(v.pg); placeImages(v); } }, icon('x')),
-        h('button', { type: 'button', 'aria-label': 'Cambiar tamaño', style: 'right:-16px;bottom:-16px;cursor:nwse-resize', 'data-size': '1' }, icon('forma')));
+        corner('del', 'Quitar imagen', 'x', () => change(v.pg.images.filter(i => i.id !== im.id))),
+        corner('dup', 'Duplicar imagen', 'copia', () => change([...v.pg.images, { ...im, id: uid(), x: clamp(im.x + 30, 0, PW - 60), y: clamp(im.y + 30, 0, PH - 60) }])),
+        corner('size', 'Cambiar tamaño', 'forma'),
+        im.from && corner('src', `Volver al PDF, página ${im.from.page}`, 'pdf', () => goSource(im.from)));
       el.onpointerdown = e => {
         e.preventDefault(); e.stopPropagation();
-        const resize = !!e.target.closest('[data-size]'), sx = e.clientX, sy = e.clientY, o = { ...im };
+        const resize = !!e.target.closest('.size'), sx = e.clientX, sy = e.clientY, o = { ...im };
         let n = o;
         el.setPointerCapture(e.pointerId);
         el.onpointermove = m => {
@@ -486,7 +555,7 @@ const Libros = (() => {
           n = resize ? { ...o, w: Math.max(60, o.w + dx), h: Math.max(60, o.w + dx) * o.h / o.w } : { ...o, x: clamp(o.x + dx, 0, PW - 60), y: clamp(o.y + dy, 0, PH - 60) };
           el.style.cssText = `left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px`;
         };
-        el.onpointerup = () => { el.onpointermove = el.onpointerup = null; if (n !== o) { snapshot(v.pg); v.pg.images = v.pg.images.map(i => i.id === im.id ? n : i); touch(v.pg); placeImages(v); } };
+        el.onpointerup = () => { el.onpointermove = el.onpointerup = null; if (n !== o) change(v.pg.images.map(i => i.id === im.id ? n : i)); };
       };
       return el;
     }));
@@ -530,18 +599,47 @@ const Libros = (() => {
   document.addEventListener('keydown', e => {
     if (!E.book || $('.shade')) return;
     const typing = /TEXTAREA|INPUT|SELECT/.test(document.activeElement?.tagName);
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') { if (Visor.cropping) Visor.cancelCrop(); else if (document.activeElement?.closest('.pdfpane')) document.activeElement.blur(); else close(); }
     else if (E.mode === 'draw' && !typing) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? history_(redo, undo) : history_(undo, redo); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); history_(redo, undo); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && sel) delSel();
     }
   });
+  document.addEventListener('paste', e => {
+    if (!E.book || $('.shade')) return;
+    const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
+    if (f) { e.preventDefault(); addImageFile(f); }
+  });
+  const hasFiles = e => [...e.dataTransfer.types].includes('Files');
+  document.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if ($('.shade')) return;
+    const files = [...e.dataTransfer.files], pdfs = files.filter(Visor.isPDF);
+    if (!E.book) { if (pdfs.length && App.route === 'libros') Visor.add(pdfs, () => App.render(true)); return; }
+    if (pdfs.length) return Visor.add(pdfs, p => showPdf(true, { pdf: p.id }));
+    const v = views.find(v => { const r = v.ink.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+    const at = v && toPage(v, e);
+    files.filter(f => f.type.startsWith('image/')).forEach(f => addImageFile(f, v, at));
+  });
   addEventListener('pagehide', save);
   document.addEventListener('visibilitychange', () => { if (document.hidden && E.book) { save(); Store.flush(); } });
 
+  function withPdf(p) {
+    const books = Store.all('book').sort((a, b) => a.created - b.created), start = id => open(id, null, p.id);
+    if (Store.get('book', p.book)) return start(p.book);
+    if (!books.length) {
+      const b = Store.put('book', { kind: 'cuaderno', name: p.course || 'Apuntes', color: COVERS[1], paper: 'cuadros', created: Date.now() });
+      newPage(b, 1); return start(b.id);
+    }
+    if (books.length === 1) return start(books[0].id);
+    const d = dialog('¿En qué cuaderno vas a resolver?', h('div', { class: 'results' }, books.map(b => h('button', { type: 'button', onclick: () => { d.close(); start(b.id); } }, b.name, h('small', {}, b.kind === 'diario' ? 'Diario' : 'Cuaderno')))));
+  }
+
   return {
-    open, isOpen: () => !!E.book,
+    open, withPdf, isOpen: () => !!E.book,
     remote(keys) {      // cambios llegados de otro equipo mientras el libro está abierto
       if (!E.book || drawing || $('.shade') || document.activeElement?.tagName === 'TEXTAREA') return;
       if (!Store.get('book', E.book.id)) return close();
