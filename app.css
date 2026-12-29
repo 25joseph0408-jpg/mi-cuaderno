@@ -247,3 +247,14 @@ textarea.meter{position:fixed;left:-3000px;top:0;width:830px;height:1240px;paddi
 .pdflib .item{align-items:center}
 .pdfrow{display:flex;align-items:center;gap:10px;text-align:left;padding:4px 0}
 .pdfrow span{flex:1;min-width:0;overflow-wrap:anywhere}
+
+/* selección, giro y bloqueo */
+.nb{position:relative}
+.selbar{position:absolute;left:50%;bottom:62px;transform:translateX(-50%);z-index:6;display:flex;flex-wrap:wrap;justify-content:center;gap:2px;width:max-content;max-width:calc(100% - 16px);padding:4px 6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 22px rgba(0,0,0,.22)}
+.type .pim.on,.draw.move-img .pim.on{outline:4px solid #2747c7}
+.type .pim.lock,.draw.move-img .pim.lock{outline-color:#8a90a0;cursor:default}
+.pim .rot{left:50%;top:0;transform:translate(-50%,-130%);cursor:grab;display:none}
+.pim.on .rot{display:grid}
+.pim .locked{right:0;top:0;transform:translate(50%,-50%);background:#5d667b}
+.flow .pim{transform:none!important}
+.pim button svg.i{transform:rotate(calc(-1 * var(--r,0deg)))}

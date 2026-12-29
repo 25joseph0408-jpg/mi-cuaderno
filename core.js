@@ -46,6 +46,7 @@ const ICONS = {
   imagen: 'M4 5h16v14H4zM4 17l5-5 4 4 2-2 5 5M15 9h.01', dedo: 'M9 11V5a2 2 0 014 0v6l5 1a2 2 0 012 2l-1 7H10l-5-6a2 2 0 013-2l1 1',
   paginas: 'M5 4h6v7H5zM14 4h5v7h-5zM5 14h6v6H5zM14 14h5v6h-5z', bajar: 'M12 4v11M7 11l5 5 5-5M5 20h14', reloj: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2',
   pdf: 'M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7', recortar: 'M7 3v14h14M3 7h14v14', copia: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  girar: 'M20 11a8 8 0 10-2.5 6M20 4v7h-7', delante: 'M9 9h11v11H9zM4 15V4h11', detras: 'M4 4h11v11H4zM20 9v11H9', candado: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3', abierto: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 016.8-1',
   teclado: 'M3 7h18v11H3zM7 11h.01M11 11h.01M15 11h.01M8 15h8', zoomin: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4M11 8v6M8 11h6', zoomout: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4M8 11h6'
 };
 function icon(n) {
