@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mi Cuaderno</title>
+<meta name="claude:search" content="Mi Cuaderno es un organizador personal minimalista, una alternativa sencilla a Notion. Tiene resumen del día con hábitos e ideas, horario semanal de 24 horas, recordatorios, estantería de diarios y cuadernos para escribir o dibujar con lápiz digital, y álbumes de fotos con buscador.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <nav id="nav" aria-label="Secciones"></nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div id="editor" hidden></div>
+<div id="layer"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="core.js"></script>
+<script src="vistas.js"></script>
+<script src="libros.js"></script>
+<script src="albumes.js"></script>
+<script>App.start()</script>
+</body>
+</html>
