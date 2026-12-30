@@ -324,6 +324,25 @@ App.search = () => {
   };
 };
 
+/* ---------- app instalable y sin internet (fuera de claude.ai) ---------- */
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+addEventListener('appinstalled', () => { installPrompt = null; toast('Mi Cuaderno quedó instalada.'); });
+function offlineApp() {
+  if (window.claude || !('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.storage?.persist?.().catch(() => {});   // pide al navegador no borrar tus datos por falta de espacio
+}
+function installRow() {
+  if (window.claude) return null;
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return h('p', { class: 'soft' }, 'Estás usando la app instalada.');
+  if (installPrompt) {
+    const b = btn('Instalar como app', async () => { const p = installPrompt; installPrompt = null; b.hidden = true; p.prompt(); await p.userChoice; }, '', 'bajar');
+    return b;
+  }
+  return h('p', { class: 'soft' }, 'Para instalarla: en Chrome o Edge usa el menú del navegador y elige «Instalar». En iPhone o iPad, en Safari: Compartir > Añadir a pantalla de inicio.');
+}
+
 /* ---------- ajustes y respaldo ---------- */
 App.settings = () => {
   const install = btn('Instalar en esta computadora', async () => { await desktop.install.request(); }, '', 'bajar');
@@ -346,6 +365,7 @@ App.settings = () => {
   dialog('Ajustes', h('div', { style: 'display:grid;gap:14px' },
     field('Apariencia', theme),
     install,
+    installRow(),
     h('p', { class: 'soft' }, STATUS[Store.status]),
     h('div', { class: 'row wrap' },
       btn('Descargar respaldo', () => saveFile(`mi-cuaderno-${dkey()}.json`, new Blob([JSON.stringify({ app: 'mi-cuaderno', version: 1, records: Store.dump() })], { type: 'application/json' })), '', 'bajar'),
@@ -363,6 +383,7 @@ App.theme = v => {
 /* ---------- arranque ---------- */
 App.start = async () => {
   const t = localGet('theme'); if (t) App.theme(t);
+  offlineApp();
   await Store.init();
   Store.on(keys => { if (Libros.isOpen()) Libros.remote(keys); else App.render(false); });
   document.addEventListener('keydown', e => {
