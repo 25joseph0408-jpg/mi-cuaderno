@@ -375,7 +375,7 @@ async function saveFile(filename, blob) {
     return;
   }
   const a = h('a', { href: URL.createObjectURL(blob), download: filename });
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
 /* ---------- navegación ---------- */
@@ -512,16 +512,9 @@ App.settings = () => {
   install.hidden = true;
   let desktop = null;
   window.claude?.use?.('desktop').then(async d => { desktop = d; if (await d?.install?.state() === 'available') install.hidden = false; }).catch(() => {});
-  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => {
-    try {
-      const j = JSON.parse(await file.files[0].text());
-      if (j.app !== 'mi-cuaderno') throw 0;
-      let n = 0;
-      for (const [k, v] of j.records) { const [t, id] = k.split('~'); if (!Store.get(t, id)) { Store.put(t, v); n++; } }
-      toast(n ? `Se restauraron ${n} elementos.` : 'Todo lo del respaldo ya estaba aquí.');
-      App.render(true);
-    } catch (e) { toast('Ese archivo no es un respaldo de Mi Cuaderno.'); }
-    file.value = '';
+  const file = h('input', { type: 'file', accept: '.micuaderno,.json,application/json,application/octet-stream', hidden: true, onchange: async () => {
+    const f = file.files[0]; file.value = '';
+    if (f) await Respaldo.restore(f);
   } });
   const theme = h('select', { onchange: () => { App.theme(theme.value); } },
     [['', 'Según el equipo'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([v, t]) => h('option', { value: v, selected: (localGet('theme') || '') === v }, t)));
@@ -532,9 +525,9 @@ App.settings = () => {
     installRow(),
     h('p', { class: 'soft' }, STATUS[Store.status]),
     h('div', { class: 'row wrap' },
-      btn('Descargar respaldo', () => saveFile(`mi-cuaderno-${dkey()}.json`, new Blob([JSON.stringify({ app: 'mi-cuaderno', version: 1, records: Store.dump() })], { type: 'application/json' })), '', 'bajar'),
+      btn('Descargar respaldo', () => Respaldo.download(), '', 'bajar'),
       btn('Restaurar respaldo', () => file.click())),
-    h('p', { class: 'soft' }, 'El respaldo incluye textos, trazos, horario y recordatorios. Las fotos de los álbumes y los archivos PDF no van dentro del archivo: guarda tus originales.'),
+    h('p', { class: 'soft' }, 'El respaldo es un solo archivo con tus apuntes, horario, recordatorios, fotos y PDF.'),
     file));
 };
 function localGet(k) { try { return localStorage.getItem('mc-' + k); } catch (e) { return null; } }

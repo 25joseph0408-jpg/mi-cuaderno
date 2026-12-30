@@ -1,7 +1,7 @@
 'use strict';
 /* Permite abrir la app sin internet: guarda una copia de sus archivos en el navegador. */
 const CACHE = 'mc-v1';
-const APP = ['./', 'index.html', 'app.css', 'core.js', 'nube.js', 'vistas.js', 'visor.js', 'libros.js', 'albumes.js',
+const APP = ['./', 'index.html', 'app.css', 'core.js', 'nube.js', 'respaldo.js', 'vistas.js', 'visor.js', 'libros.js', 'albumes.js',
   'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
 /* piezas de terceros: lector de PDF, exportar a PDF, fecha de las fotos y tipografías */
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/';
