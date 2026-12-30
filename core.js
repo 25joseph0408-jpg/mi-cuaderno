@@ -92,6 +92,9 @@ const Store = (() => {
   const CHUNK = 60000;
   let idb = null, col = null, timer = 0, flushing = false, status = 'local';
   const listeners = [];
+  const gone = new Map();          // clave borrada -> cuándo (para avisar a los otros equipos)
+  const files = new Map();         // archivo -> 'up' | 'del', pendiente de subir
+  let cursor = '', owner = '', syncing = false, again = false;
   const emit = keys => listeners.forEach(f => f(keys));
 
   const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -118,7 +121,7 @@ const Store = (() => {
     const [k, v] = await Promise.all([req(s.getAllKeys()), req(s.getAll())]);
     return k.map((key, i) => [key, v[i]]);
   }
-  const saveDirty = () => idbPut('meta', 'dirty', [...dirty]);
+  const saveDirty = () => Promise.all([idbPut('meta', 'dirty', [...dirty]), idbPut('meta', 'gone', [...gone]), idbPut('meta', 'files', [...files])]);
 
   async function init() {
     await openIDB();
@@ -126,12 +129,15 @@ const Store = (() => {
       for (const [k, v] of await idbAll('rec')) data.set(k, v);
       const m = new Map(await idbAll('meta'));
       for (const [k, op] of m.get('dirty') || []) dirty.set(k, op);
+      for (const [k, at] of m.get('gone') || []) gone.set(k, at);
+      for (const [k, op] of m.get('files') || []) files.set(k, op);
+      cursor = m.get('cursor') || ''; owner = m.get('owner') || '';
     } catch (e) { /* sin copia local */ }
     connect();   // no bloquea la primera pantalla
   }
 
   async function connect() {
-    if (!window.claude?.use) return;
+    if (!window.claude?.use) return cloudStart();
     setStatus('conectando');
     try {
       const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
@@ -180,9 +186,11 @@ const Store = (() => {
   }
 
   function setStatus(s) { status = s; document.dispatchEvent(new CustomEvent('sync', { detail: s })); }
-  function schedule(ms = 900) { if (!col) return; clearTimeout(timer); timer = setTimeout(flush, ms); }
+  const cloud = () => !window.claude && typeof Nube !== 'undefined' && Nube.user;
+  function schedule(ms = 900) { if (!col && !cloud()) return; clearTimeout(timer); timer = setTimeout(flush, ms); }
 
   async function flush() {
+    if (cloud()) return sync();
     if (!col || flushing) return;
     flushing = true;
     let failed = false;
@@ -214,6 +222,111 @@ const Store = (() => {
     if (dirty.size) schedule(failed ? 15000 : 900);
   }
 
+  /* ---------- sincronización con Supabase ---------- */
+  function cloudStart() {
+    addEventListener('online', () => schedule(200));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(200); });
+    setInterval(() => { if (!document.hidden && cloud()) sync(); }, 30000);
+    if (cloud()) { setStatus('conectando'); sync(); }
+  }
+  /* baja lo que cambió en otros equipos; gana el cambio más reciente */
+  async function pull() {
+    const first = !cursor, seen = new Set(), changed = [];
+    let newest = cursor;
+    // se repasa el último minuto por si algo llegó mientras se leía
+    const since = cursor && new Date(Date.parse(cursor) - 60000).toISOString();
+    for (let offset = 0; ; offset += 200) {
+      const rows = await Nube.changes(since, offset);
+      for (const row of rows) {
+        seen.add(row.key);
+        if (!newest || Date.parse(row.updated_at) > Date.parse(newest)) newest = row.updated_at;
+        const local = data.get(row.key), mine = local ? local.u : gone.get(row.key) || 0;
+        if (dirty.has(row.key) && mine > row.u) continue;
+        if (local && local.u === row.u && !row.deleted) { if (!local.s) { local.s = 1; idbPut('rec', row.key, local); } dirty.delete(row.key); continue; }
+        if (local && local.u > row.u) { dirty.set(row.key, 'set'); continue; }
+        dirty.delete(row.key); gone.delete(row.key);
+        if (row.deleted) { if (local) { data.delete(row.key); await idbPut('rec', row.key, undefined); changed.push(row.key); } }
+        else { const rec = { u: row.u, v: row.v, s: 1 }; data.set(row.key, rec); await idbPut('rec', row.key, rec); changed.push(row.key); }
+      }
+      if (rows.length < 200) break;
+    }
+    // primera vez en esta cuenta: se sube lo que solo está en este equipo
+    if (first) for (const k of data.keys()) if (!seen.has(k)) dirty.set(k, 'set');
+    cursor = newest; await idbPut('meta', 'cursor', cursor);
+    if (changed.length) emit(changed);
+  }
+  async function push() {
+    let batch = [], size = 0;
+    const send = async () => {
+      if (!batch.length) return;
+      await Nube.save(batch.map(b => b.row));
+      for (const { row } of batch) {
+        const now = data.get(row.key);
+        if (row.deleted ? !now : now?.u === row.u) {       // sin cambios mientras se enviaba
+          dirty.delete(row.key); gone.delete(row.key);
+          if (now) { now.s = 1; idbPut('rec', row.key, now); }
+        }
+      }
+      batch = []; size = 0;
+    };
+    for (const [k] of [...dirty]) {
+      const rec = data.get(k);
+      const row = rec ? { key: k, u: rec.u, v: rec.v, deleted: false } : { key: k, u: gone.get(k) || Date.now(), v: null, deleted: true };
+      const n = JSON.stringify(row).length;
+      if (batch.length && (size + n > 3e6 || batch.length >= 100)) await send();
+      batch.push({ row }); size += n;
+    }
+    await send();
+  }
+  async function pushFiles() {
+    for (const [id, op] of [...files]) {
+      if (op === 'del') await Nube.remove(id);
+      else {
+        const blob = await blobRead(id);
+        if (blob && blob.size > 50 * 1024 * 1024) toast('Un archivo pesa más de 50 MB y solo queda en este equipo.', 6000);
+        else if (blob) await Nube.upload(id, blob);
+      }
+      if (files.get(id) === op) { files.delete(id); await saveDirty(); }
+    }
+  }
+  async function sync() {
+    if (!cloud()) return;
+    if (syncing) { again = true; return; }
+    if (owner && owner !== Nube.user.id) return setStatus('error');
+    syncing = true; again = false;
+    let ok = true;
+    try {
+      if (!owner) {
+        owner = Nube.user.id; await idbPut('meta', 'owner', owner);
+        for (const k of await blobKeys()) files.set(k, 'up');
+      }
+      if (dirty.size || files.size) setStatus('guardando');
+      await pull();
+      await push();
+      await saveDirty();
+      await pushFiles();
+    } catch (e) {
+      ok = false;
+      if (e.status === 404 || e.code === 'PGRST205') toast('Falta preparar Supabase: ejecuta el archivo supabase.sql.', 6000);
+      saveDirty();
+    }
+    syncing = false;
+    setStatus(!cloud() ? 'local' : !ok ? 'error' : dirty.size || files.size ? 'guardando' : 'nube');
+    if (cloud() && (again || (ok && dirty.size))) schedule(900);
+  }
+  /* al entrar: si este equipo tenía datos de otra cuenta, no se mezclan */
+  const otherAccount = () => !!owner && !!cloud() && owner !== Nube.user.id;
+  async function wipe() {
+    for (const k of [...data.keys()]) await idbPut('rec', k, undefined);
+    for (const k of await blobKeys()) await idbPut('blob', k, undefined);
+    data.clear(); dirty.clear(); gone.clear(); files.clear(); cursor = ''; owner = '';
+    await saveDirty(); await idbPut('meta', 'cursor', ''); await idbPut('meta', 'owner', '');
+  }
+
+  /* ---------- archivos (PDF y fotos) ---------- */
+  async function blobRead(id) { try { return idb ? await req(idb.transaction('blob').objectStore('blob').get(id)) : null; } catch (e) { return null; } }
+  async function blobKeys() { try { return idb ? await req(idb.transaction('blob').objectStore('blob').getAllKeys()) : []; } catch (e) { return []; } }
+
   const key = (t, id) => t + '~' + id;
   return {
     init, flush,
@@ -231,12 +344,24 @@ const Store = (() => {
     },
     del(t, id) {
       const k = key(t, id);
-      data.delete(k); dirty.set(k, 'del');
+      gone.set(k, Math.max(Date.now(), (data.get(k)?.u || 0) + 1)); data.delete(k); dirty.set(k, 'del');
       idbPut('rec', k, undefined); saveDirty(); schedule();
     },
     dump() { return [...data].map(([k, r]) => [k, r.v]); },
-    blobPut: (id, b) => idbPut('blob', id, b),
-    async blobGet(id) { try { return idb ? await req(idb.transaction('blob').objectStore('blob').get(id)) : null; } catch (e) { return null; } }
+    sync, wipe, otherAccount,
+    async blobPut(id, b) {
+      const ok = await idbPut('blob', id, b);
+      if (!window.claude) { files.set(id, b === undefined ? 'del' : 'up'); saveDirty(); schedule(); }
+      return ok;
+    },
+    /* si el archivo no está aquí, se baja de tu cuenta y se guarda */
+    async blobGet(id) {
+      let blob = await blobRead(id);
+      if (!blob && cloud()) {
+        try { blob = await Nube.download(id); if (blob) await idbPut('blob', id, blob); } catch (e) { blob = null; }
+      }
+      return blob || null;
+    }
   };
 })();
 
@@ -343,6 +468,44 @@ function installRow() {
   return h('p', { class: 'soft' }, 'Para instalarla: en Chrome o Edge usa el menú del navegador y elige «Instalar». En iPhone o iPad, en Safari: Compartir > Añadir a pantalla de inicio.');
 }
 
+/* ---------- cuenta ---------- */
+function loginDialog() {
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true });
+  const pass = h('input', { type: 'password', autocomplete: 'current-password', minlength: '8' });
+  const msg = h('p', { class: 'soft', 'aria-live': 'polite' }, 'Con tu cuenta, tus apuntes aparecen en todos tus equipos.');
+  let d, busy = false;
+  const go = async isNew => {
+    if (busy) return;
+    if (!email.value.includes('@') || pass.value.length < 8) { msg.textContent = 'Escribe tu correo y una contraseña de 8 caracteres o más.'; return; }
+    busy = true; msg.textContent = 'Un momento…';
+    try {
+      if (isNew && !await Nube.signUp(email.value.trim(), pass.value)) msg.textContent = 'Revisa tu correo y abre el enlace para confirmar. Luego vuelve y pulsa «Entrar».';
+      else {
+        if (!isNew) await Nube.signIn(email.value.trim(), pass.value);
+        d.close(); afterLogin();
+      }
+    } catch (e) { msg.textContent = e instanceof TypeError ? 'Sin conexión. Inténtalo de nuevo.' : e.message; }
+    busy = false;
+  };
+  d = dialog('Tu cuenta', h('div', { style: 'display:grid;gap:12px' }, field('Correo', email), field('Contraseña', pass), msg),
+    [{ text: 'Crear cuenta', run: () => { go(true); return false; } }, { text: 'Entrar', cls: 'primary', run: () => { go(false); return false; } }]);
+}
+function afterLogin() {
+  if (!Store.otherAccount()) { toast('Sesión iniciada. Sincronizando…'); Store.sync(); return; }
+  let accepted = false;
+  dialog('Este equipo tiene datos de otra cuenta', h('p', {}, 'Para entrar hay que borrar de este equipo los datos de la cuenta anterior. Si quieres conservarlos, cancela y descarga un respaldo.'),
+    [{ text: 'Cancelar' }, { text: 'Borrar y entrar', cls: 'danger', run: () => { accepted = true; Store.wipe().then(() => { App.render(true); Store.sync(); }); } }],
+    { onclose: () => { if (!accepted) Nube.signOut(); } });
+}
+function accountRow(close) {
+  if (window.claude) return null;
+  const user = Nube.user;
+  if (!user) return btn('Iniciar sesión', () => { close(); loginDialog(); }, 'primary');
+  return h('div', { class: 'row wrap' }, h('span', { class: 'grow' }, user.email),
+    btn('Sincronizar ahora', () => { Store.sync(); toast('Sincronizando…'); }),
+    btn('Cerrar sesión', () => { Nube.signOut(); close(); toast('Sesión cerrada. Tus datos siguen en este equipo.'); }));
+}
+
 /* ---------- ajustes y respaldo ---------- */
 App.settings = () => {
   const install = btn('Instalar en esta computadora', async () => { await desktop.install.request(); }, '', 'bajar');
@@ -362,7 +525,8 @@ App.settings = () => {
   } });
   const theme = h('select', { onchange: () => { App.theme(theme.value); } },
     [['', 'Según el equipo'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([v, t]) => h('option', { value: v, selected: (localGet('theme') || '') === v }, t)));
-  dialog('Ajustes', h('div', { style: 'display:grid;gap:14px' },
+  const shade = dialog('Ajustes', h('div', { style: 'display:grid;gap:14px' },
+    accountRow(() => shade.close()),
     field('Apariencia', theme),
     install,
     installRow(),
@@ -384,6 +548,11 @@ App.theme = v => {
 App.start = async () => {
   const t = localGet('theme'); if (t) App.theme(t);
   offlineApp();
+  if (/access_token=|error_code=/.test(location.hash)) {   // viene del correo de confirmación
+    const bad = location.hash.includes('error_code=');
+    history.replaceState(null, '', location.pathname);
+    setTimeout(() => toast(bad ? 'Ese enlace ya no sirve.' : 'Correo confirmado. Entra desde Ajustes > Iniciar sesión.', 8000), 500);
+  }
   await Store.init();
   Store.on(keys => { if (Libros.isOpen()) Libros.remote(keys); else App.render(false); });
   document.addEventListener('keydown', e => {
